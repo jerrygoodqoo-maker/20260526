@@ -12,12 +12,20 @@ let isLoading = true;
 let errorMessage = "";
 let updateTime = "";
 
+// UI 狀態與位置
+let showPanel = true;
+let showLegend = true;
+let panelPos = { x: 0, y: 10 };
+let legendPos = { x: 0, y: 0 };
+let dragOffset = { x: 0, y: 0 };
+let draggingTarget = null; // 'panel' 或 'legend'
+
 const mappa = new Mappa('Leaflet');
 
-// 地圖參數：改用 Dark Matter 科技風格底圖
+// 地圖參數：改用常見的淺色 OpenStreetMap 風格
 const mapConfig = {
   lat: 25.07, lng: 121.56, zoom: 12,
-  style: "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
+  style: "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
 };
 
 // ── 座標庫（CWA 代碼 + wic.gov.taipei 全區站名）─────
@@ -204,6 +212,10 @@ function setup() {
   rainMap = mappa.tileMap(mapConfig);
   rainMap.overlay(rainCanvas);
 
+  // 初始化 UI 位置
+  panelPos.x = windowWidth - 238;
+  legendPos = { x: windowWidth - 388, y: windowHeight - 190 };
+
   const proxyRain = "https://corsproxy.io/?" +
     encodeURIComponent("https://wic.gov.taipei/OpenData/API/Rain/Get?stationNo=&loginId=open_rain&dataKey=85452C1D");
   const proxyInfo = "https://corsproxy.io/?" +
@@ -293,9 +305,9 @@ function draw() {
 
   // 標題
   textAlign(LEFT,TOP); textSize(24);
-  fill(0, 255, 255); noStroke();
+  fill(0, 80, 150); stroke(255); strokeWeight(3);
   text("台北市即時雨量地圖",20,18);
-  textSize(13); fill(220);
+  textSize(13); noStroke(); fill(50);
   text("資料時間："+updateTime,20,48);
   text("顯示 "+mergedData.length+" / "+rawStations.length+" 站",20,65);
 
@@ -308,24 +320,21 @@ function draw() {
     const x=pos.x,y=pos.y;
     // 修正：API 實際欄位為 'now'
     const rain=parseFloat(s.now || s.rain || s.Rain || 0);
-    let rc;
-    if      (rain===0)  rc=color(200,200,200,160);
-    else if (rain<10)   rc=color(50,200,50,220);
-    else if (rain<30)   rc=color(255,200,0,220);
-    else if (rain<50)   rc=color(255,120,0,220);
-    else if (rain<100)  rc=color(255,50,50,220);
-    else                rc=color(150,0,150,220);
-
-    // 如果是估計座標，使用虛線邊框或不同透明度
-    if (s.isEstimated) stroke(255, 255, 0, 200); 
-    else stroke(255, 100);
     
-    fill(rc); strokeWeight(s.isEstimated ? 2 : 1);
+    // 統一圓圈顏色為實心亮橘色
+    let rc = color(255, 100, 0); // 實心亮橘色 (移除透明度)
+    if (rain === 0) rc = color(0, 190, 255); // 無雨時改為明顯的「晴空藍」
+
+    // 座標缺失提示
+    if (s.isEstimated) stroke(255, 0, 0); 
+    else stroke(255); // 實心白色邊框
+    
+    fill(rc); strokeWeight(2);
     const sz=map(rain,0,50,20,60,true);
     ellipse(x,y,sz,sz);
 
     // 站名標籤
-    noStroke(); fill(255, 220); // 修正：將站名改為白色，否則黑底看不見
+    noStroke(); fill(30); 
     textSize(11); textAlign(CENTER,TOP);
     text(s.stationName,x,y+sz/2+2);
     if (dist(mouseX,mouseY,x,y)<sz/2+2)
@@ -333,8 +342,10 @@ function draw() {
   }
 
   textAlign(LEFT);
-  drawLegend();
-  drawStationPanel();   // ← 右側全站清單（關鍵偵錯工具）
+  if (showLegend) drawLegend(legendPos.x, legendPos.y);
+  if (showPanel) drawStationPanel(panelPos.x, panelPos.y);
+  
+  drawUIToggles(); // 繪製右上角開啟按鈕
 
   if (hovered) {
     fill(10,15,30,230); stroke(0,255,255); strokeWeight(1);
@@ -345,19 +356,139 @@ function draw() {
   }
 }
 
+// 繪製右上角的面板開關
+function drawUIToggles() {
+  const btnSize = 32;
+  const padding = 10;
+  
+  // 站點面板開關 (右)
+  drawIconButton(width - btnSize - padding, padding, "站", showPanel, () => showPanel = !showPanel);
+  // 圖例開關 (左)
+  drawIconButton(width - (btnSize * 2) - padding * 2, padding, "圖", showLegend, () => showLegend = !showLegend);
+}
+
+function drawIconButton(x, y, txt, isActive, callback) {
+  const size = 32;
+  // 偵測點擊 (由於在 draw 裡，這裡只負責畫，點擊邏輯在 mousePressed)
+  let isHover = mouseX > x && mouseX < x + size && mouseY > y && mouseY < y + size;
+  
+  fill(isActive ? color(0, 102, 204) : color(200));
+  if (isHover) stroke(255, 100, 0); else stroke(255);
+  strokeWeight(2);
+  rect(x, y, size, size, 5);
+  
+  fill(isActive ? 255 : 50);
+  noStroke();
+  textAlign(CENTER, CENTER);
+  textSize(14);
+  text(txt, x + size/2, y + size/2);
+}
+
+function mousePressed() {
+  const btnSize = 32;
+  const padding = 10;
+
+  // 1. 檢查右上角按鈕點擊
+  if (mouseY > padding && mouseY < padding + btnSize) {
+    if (mouseX > width - btnSize - padding && mouseX < width - padding) {
+      showPanel = !showPanel; 
+      if (rainMap.map) rainMap.map.dragging.disable(); return;
+    }
+    if (mouseX > width - (btnSize * 2) - padding * 2 && mouseX < width - btnSize - padding * 2) {
+      showLegend = !showLegend; 
+      if (rainMap.map) rainMap.map.dragging.disable(); return;
+    }
+  }
+
+  // 2. 檢查面板拖動或關閉 (後者優先)
+  if (showPanel) {
+    // 關閉按鈕點擊
+    if (dist(mouseX, mouseY, panelPos.x + 215, panelPos.y + 15) < 10) {
+      showPanel = false; return;
+    }
+
+    // 檢查點擊測站列表內容
+    const PW=230, LH=18, PAD=8;
+    let listStartY = panelPos.y + PAD + 30;
+    let listEndY = listStartY + mergedData.length * LH;
+    // 動態計算目前顯示的高度限制
+    const PH = Math.min(mergedData.length * LH + 50, height - panelPos.y - 15);
+    let visibleEndY = panelPos.y + PH - PAD;
+
+    if (mouseX > panelPos.x && mouseX < panelPos.x + PW && mouseY > listStartY && mouseY < visibleEndY) {
+      let idx = floor((mouseY - listStartY) / LH);
+      if (idx >= 0 && idx < mergedData.length) {
+        let st = mergedData[idx];
+        if (rainMap.map) rainMap.map.setView([st.lat, st.lon], 15);
+      }
+    }
+
+    // 標題列拖動
+    if (mouseX > panelPos.x && mouseX < panelPos.x + 230 && mouseY > panelPos.y && mouseY < panelPos.y + 35) {
+      draggingTarget = 'panel';
+      dragOffset.x = mouseX - panelPos.x;
+      dragOffset.y = mouseY - panelPos.y;
+      if (rainMap.map) rainMap.map.dragging.disable(); // 拖動面板時鎖定地圖
+      return;
+    }
+  }
+
+  if (showLegend) {
+    // 關閉按鈕點擊
+    if (dist(mouseX, mouseY, legendPos.x + 120, legendPos.y + 15) < 10) {
+      showLegend = false; return;
+    }
+    // 標題列拖動
+    if (mouseX > legendPos.x && mouseX < legendPos.x + 135 && mouseY > legendPos.y && mouseY < legendPos.y + 35) {
+      draggingTarget = 'legend';
+      dragOffset.x = mouseX - legendPos.x;
+      dragOffset.y = mouseY - legendPos.y;
+      if (rainMap.map) rainMap.map.dragging.disable(); // 拖動圖例時鎖定地圖
+      return;
+    }
+  }
+}
+
+function mouseDragged() {
+  if (draggingTarget === 'panel') {
+    // 加入邊界限制，防止面板離開畫面
+    panelPos.x = constrain(mouseX - dragOffset.x, 0, width - 230);
+    panelPos.y = constrain(mouseY - dragOffset.y, 0, height - 60);
+  } else if (draggingTarget === 'legend') {
+    legendPos.x = constrain(mouseX - dragOffset.x, 0, width - 135);
+    legendPos.y = constrain(mouseY - dragOffset.y, 0, height - 60);
+  }
+}
+
+function mouseReleased() {
+  draggingTarget = null;
+  // 放開滑鼠後重新啟用旋轉/拖移地圖功能
+  if (rainMap.map) rainMap.map.dragging.enable();
+}
+
 // ── 右側站名總覽面板（顯示所有 API 站，已比對✓ 未比對✗）─
-function drawStationPanel() {
-  if (!rawStations.length) return;
+function drawStationPanel(PX, PY) {
+  if (!mergedData.length) return;
   const PW=230, LH=18, PAD=8;
-  const PH=Math.min(rawStations.length*LH+PAD*2+24, height-20);
-  const PX=width-PW-8, PY=10;
+  // 動態高度計算：總內容長度 vs 剩餘螢幕空間
+  const PH = Math.min(mergedData.length * LH + 50, height - PY - 15);
 
-  fill(20, 25, 35, 220); stroke(0, 255, 255, 100); strokeWeight(1);
+  fill(255, 255, 255, 230); stroke(200); strokeWeight(1);
   rect(PX,PY,PW,PH,6);
+  
+  // 繪製關閉按鈕 (X)
+  push();
+  stroke(150); strokeWeight(2);
+  line(PX + PW - 20, PY + 10, PX + PW - 10, PY + 20);
+  line(PX + PW - 10, PY + 10, PX + PW - 20, PY + 20);
+  // 拖動提示線
+  stroke(220);
+  for(let i=0; i<3; i++) line(PX + 50, PY + 6 + i*3, PX + PW - 30, PY + 6 + i*3);
+  pop();
 
-  noStroke(); fill(0, 255, 255); textSize(12); textAlign(LEFT,TOP);
-  text("全部測站（"+rawStations.length+"站）", PX+PAD, PY+PAD);
-  fill(150); text("✓=已定位  ✗=座標缺失", PX+PAD, PY+PAD+14);
+  noStroke(); fill(0, 102, 204); textSize(12); textAlign(LEFT,TOP);
+  text("已定位測站（"+mergedData.length+"站）", PX+PAD, PY+PAD);
+  fill(100); text("✓=精確座標  ✗=區域估計", PX+PAD, PY+PAD+14);
 
   // 裁切區域
   drawingContext.save();
@@ -365,27 +496,27 @@ function drawStationPanel() {
   drawingContext.rect(PX, PY+PAD+28, PW, PH-PAD*2-30);
   drawingContext.clip();
 
-  rawStations.forEach((s,i) => {
+  mergedData.forEach((s,i) => {
     const stName=(s.stationName||s.StationName||s.name||"?").trim();
     const rain  = parseFloat(s.now || s.rain || s.Rain || 0);
-    const matched= mergedData.some(m=>m.stationName===stName);
     const y2=PY+PAD+30+i*LH;
     if (y2+LH>PY+PH) return;
 
     // 背景
     noStroke();
-    fill(matched ? color(0, 50, 0, 150) : color(50, 0, 0, 150));
+    fill(color(240, 255, 240, 200));
     rect(PX+3, y2, PW-6, LH-1, 2);
 
-    // ✓ / ✗
-    fill(matched ? [0, 255, 150] : [255, 50, 50]);
+    // ✓ (精確) / ✗ (估計)
+    fill(!s.isEstimated ? [0, 150, 0] : [200, 0, 0]);
     textSize(10); textAlign(LEFT,CENTER);
-    text(matched?"✓":"✗", PX+PAD, y2+LH/2);
+    text(!s.isEstimated?"✓":"✗", PX+PAD, y2+LH/2);
 
     // 站名與數據
-    fill(230); text(stName, PX+PAD+16, y2+LH/2);
+    fill(50); text(stName, PX+PAD+16, y2+LH/2);
 
-    fill(0, 200, 255);
+    // 側邊面板的雨量數值顏色也同步更新
+    fill(rain > 0 ? color(255, 100, 0) : color(0, 150, 255));
     textAlign(RIGHT,CENTER);
     text(rain.toFixed(1)+"mm", PX+PW-6, y2+LH/2);
     textAlign(LEFT,CENTER);
@@ -394,12 +525,30 @@ function drawStationPanel() {
   drawingContext.restore();
 }
 
-function drawLegend() {
-  push(); translate(width-PW()-8-150, height-190);
-  fill(20, 25, 35, 220); stroke(50); strokeWeight(1); rect(0,0,135,175,8);
+function drawLegend(lx, ly) {
+  // 確保圖例高度不會超出螢幕
+  const LH_legend = Math.min(175, height - ly - 15);
+  push(); translate(lx, ly);
+  fill(20, 25, 35, 220); stroke(50); strokeWeight(1); rect(0, 0, 135, LH_legend, 8);
   fill(255); noStroke(); textSize(13); textAlign(CENTER,TOP); text("雨量圖例(mm)",67,12);
+  
+  // 繪製關閉按鈕
+  stroke(200); strokeWeight(2);
+  line(135 - 18, 8, 135 - 8, 18);
+  line(135 - 8, 8, 135 - 18, 18);
+  
+  // 拖動提示
+  stroke(80);
+  for(let i=0; i<2; i++) line(10, 25+i*3, 125, 25+i*3);
+  
+  // 若高度太低（被遮擋）則不顯示內容
+  if (LH_legend < 80) {
+    pop();
+    return;
+  }
+
   const ld=[
-    {l:"無雨(0)",      c:color(200,200,200,160)},
+    {l:"無雨(0)",      c:color(0, 190, 255)},
     {l:"小雨(<10)",    c:color(50,200,50,220)  },
     {l:"中雨(10-30)",  c:color(255,200,0,220)  },
     {l:"大雨(30-50)",  c:color(255,120,0,220)  },
@@ -408,7 +557,7 @@ function drawLegend() {
   ];
   textAlign(LEFT,CENTER); textSize(11); fill(200);
   for (let i=0;i<ld.length;i++) {
-    fill(ld[i].c); noStroke(); ellipse(16,45+i*23,12,12);
+    fill(ld[i].c); stroke(255, 150); strokeWeight(1); ellipse(16,45+i*23,12,12);
     fill(200); text(ld[i].l,32,45+i*23);
   }
   pop();
