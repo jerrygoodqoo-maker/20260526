@@ -1,0 +1,13 @@
+html, body {
+  margin: 0;
+  padding: 0;
+}
+
+canvas {
+  display: block;
+}
+
+/* 將地圖左上角的縮放控制按鈕 (+/-) 向下移動，避免與標題文字重疊 */
+.leaflet-top.leaflet-left {
+  margin-top: 90px !important;
+}
